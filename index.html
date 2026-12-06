@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nitinol Shape-Memory STL Viewer</title>
+  <style>
+    :root {
+      --bg-cool: #0d131f;
+      --bg-warm: #1c1216;
+      --panel-bg: rgba(255, 255, 255, 0.06);
+      --panel-border: rgba(255, 255, 255, 0.14);
+      --text-main: #f4f6fb;
+      --text-muted: #9aa5b8;
+      --accent-cool: #4cc9f0;
+      --accent-warm: #ff595e;
+      --bloom-progress: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: var(--text-main);
+      background: radial-gradient(circle at 50% 40%, #172236, var(--bg-cool) 70%);
+      transition: background 0.6s ease;
+      overflow: hidden;
+    }
+
+    body.heated {
+      background: radial-gradient(circle at 50% 40%, #331922, var(--bg-warm) 70%);
+    }
+
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.1rem;
+      padding: 1.25rem;
+      width: 100%;
+      max-width: 780px;
+    }
+
+    .viewport-wrap {
+      position: relative;
+      width: 380px;
+      height: 380px;
+      max-width: 90vw;
+      max-height: 55vh;
+      border-radius: 22px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.02);
+      overflow: hidden;
+    }
+
+    .viewport-wrap.dragover {
+      border-color: var(--accent-warm);
+      background: rgba(255, 89, 94, 0.1);
+    }
+
+    .thermal-aura {
+      position: absolute;
+      width: 260px;
+      height: 260px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgba(255, 89, 94, calc(var(--bloom-progress) * 0.35)),
+        rgba(76, 201, 240, calc((1 - var(--bloom-progress)) * 0.16)) 65%,
+        transparent 72%
+      );
+      filter: blur(22px);
+      transform: scale(calc(0.8 + var(--bloom-progress) * 0.35));
+      transition: transform 0.5s cubic-bezier(0.22, 1.35, 0.36, 1);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    #viewerCanvas {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(13, 19, 31, 0.78);
+      backdrop-filter: blur(6px);
+      font-weight: 600;
+      font-size: 0.95rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .viewport-wrap.dragover .drop-hint {
+      opacity: 1;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.85rem;
+      padding: 0.85rem 1.15rem;
+      border-radius: 14px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+    }
+
+    button,
+    select {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text-main);
+      padding: 0.52rem 0.95rem;
+      border-radius: 9px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s ease, transform 0.15s ease;
+    }
+
+    select option {
+      background: #141c2c;
+      color: var(--text-main);
+    }
+
+    button:hover,
+    select:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    .slider-group,
+    .mode-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    input[type="range"] {
+      accent-color: var(--accent-warm);
+      cursor: pointer;
+    }
+
+    #stlInput {
+      display: none;
+    }
+
+    .status {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.45;
+    }
+
+    .status strong {
+      color: var(--text-main);
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div
+      class="viewport-wrap"
+      id="viewportTrigger"
+      role="button"
+      tabindex="0"
+      aria-label="Toggle Nitinol STL thermal state"
+    >
+      <div class="thermal-aura"></div>
+      <canvas id="viewerCanvas"></canvas>
+      <div class="drop-hint">Drop .STL file to load shape memory</div>
+    </div>
+
+    <div class="controls">
+      <button type="button" id="loadStlBtn">Load .STL</button>
+      <input type="file" id="stlInput" accept=".stl,model/stl,application/vnd.ms-pki.stl" />
+
+      <button type="button" id="toggleBtn">Apply Heat (Memory Bloom)</button>
+
+      <label class="mode-group">
+        <span>Deform:</span>
+        <select id="deformMode">
+          <option value="twistCurl">Twist &amp; Curl</option>
+          <option value="compressFold">Compress &amp; Fold</option>
+          <option value="bendWave">Thermal Bend</option>
+        </select>
+      </label>
+
+      <label class="slider-group">
+        <span>Temp:</span>
+        <input type="range" id="tempSlider" min="0" max="100" value="0" />
+        <span id="tempReadout">20°C</span>
+      </label>
+    </div>
+
+    <p class="status" id="statusText">
+      Model: <strong>Default Bloom STL</strong> — State: <strong>Martensite (Cold / Deformed)</strong> at 20°C.
+    </p>
+  </main>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.170.0",
+        "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const canvas = document.getElementById("viewerCanvas");
+    const trigger = document.getElementById("viewportTrigger");
+    const loadStlBtn = document.getElementById("loadStlBtn");
+    const stlInput = document.getElementById("stlInput");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const deformModeSelect = document.getElementById("deformMode");
+    const tempSlider = document.getElementById("tempSlider");
+    const tempReadout = document.getElementById("tempReadout");
+    const statusText = document.getElementById("statusText");
+
+    // --- Three.js Setup ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    camera.position.set(0, 0.4, 3.3);
+    camera.lookAt(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    function resizeRenderer() {
+      const rect = trigger.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    resizeRenderer();
+    window.addEventListener("resize", resizeRenderer);
+
+    // Lighting
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+    scene.add(ambientLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    keyLight.position.set(3, 4, 5);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x4cc9f0, 0.9);
+    rimLight.position.set(-4, -2, -3);
+    scene.add(rimLight);
+
+    // Nitinol metallic material that shifts tint with temperature
+    const material = new THREE.MeshStandardMaterial({
+      color: new THREE.Color("#72efdd"),
+      metalness: 0.55,
+      roughness: 0.28,
+      side: THREE.DoubleSide
+    });
+
+    const stlLoader = new STLLoader();
+
+    let mesh = null;
+    let modelName = "Default Bloom";
+    let memoryPositions = null;    // Original STL vertices (Austenite recovered shape)
+    let deformedPositions = null;  // Cold deformed vertices (Martensite state)
+    let workingPositions = null;
+
+    // Generates a default 3D petal/crown geometry if no STL has been uploaded yet
+    function createDefaultGeometry() {
+      const geo = new THREE.TorusKnotGeometry(0.68, 0.18, 160, 24, 2, 3);
+      return geo.index ? geo.toNonIndexed() : geo;
+    }
+
+    // Computes cold/deformed vertex positions from any geometry's bounding box
+    function computeDeformedPositions(basePos, mode) {
+      const count = basePos.length;
+      const out = new Float32Array(count);
+
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+
+      for (let i = 0; i < count; i += 3) {
+        const x = basePos[i];
+        const y = basePos[i + 1];
+        const z = basePos[i + 2];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const spanX = Math.max(maxX - minX, 1e-5);
+      const spanY = Math.max(maxY - minY, 1e-5);
+      const spanZ = Math.max(maxZ - minZ, 1e-5);
+      const maxSpan = Math.max(spanX, spanY, spanZ);
+
+      for (let i = 0; i < count; i += 3) {
+        let x = basePos[i] - cx;
+        let y = basePos[i + 1] - cy;
+        let z = basePos[i + 2] - cz;
+
+        const ny = y / (maxSpan * 0.5);
+        const nx = x / (maxSpan * 0.5);
+        const nz = z / (maxSpan * 0.5);
+        const radial = Math.hypot(nx, nz);
+
+        if (mode === "twistCurl") {
+          const angle = ny * 1.15 + radial * 0.55;
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+          const rx = x * cosA - z * sinA;
+          const rz = x * sinA + z * cosA;
+          const curlScale = 0.72 + 0.22 * (1 - Math.min(1, radial));
+          x = rx * curlScale;
+          z = rz * curlScale;
+          y = y * 0.84 - radial * 0.14 * maxSpan;
+        } else if (mode === "compressFold") {
+          x *= 0.68;
+          z *= 0.68;
+          y = y * 0.62 - Math.abs(nx) * 0.12 * maxSpan;
+        } else if (mode === "bendWave") {
+          const bendAngle = ny * 0.85;
+          const cosB = Math.cos(bendAngle);
+          const sinB = Math.sin(bendAngle);
+          const by = y * cosB - z * sinB;
+          const bz = y * sinB + z * cosB;
+          y = by;
+          z = bz + Math.sin(nx * Math.PI) * 0.12 * maxSpan;
+        }
+
+        out[i] = x;
+        out[i + 1] = y;
+        out[i + 2] = z;
+      }
+
+      return out;
+    }
+
+    function normalizeAndLoadGeometry(rawGeometry, name) {
+      const geo = rawGeometry.index ? rawGeometry.toNonIndexed() : rawGeometry.clone();
+      geo.computeBoundingBox();
+
+      const box = geo.boundingBox;
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+
+      const maxDim = Math.max(size.x, size.y, size.z, 1e-5);
+      const scaleFactor = 1.65 / maxDim;
+
+      // Center and normalize to ~1.65 units so any STL (mm, cm, m, inch) is properly framed
+      geo.translate(-center.x, -center.y, -center.z);
+      geo.scale(scaleFactor, scaleFactor, scaleFactor);
+      geo.computeVertexNormals();
+
+      if (mesh) {
+        scene.remove(mesh);
+        mesh.geometry.dispose();
+      }
+
+      const posAttr = geo.attributes.position;
+      memoryPositions = new Float32Array(posAttr.array);
+      workingPositions = new Float32Array(posAttr.array);
+      deformedPositions = computeDeformedPositions(memoryPositions, deformModeSelect.value);
+
+      mesh = new THREE.Mesh(geo, material);
+      scene.add(mesh);
+      modelName = name;
+
+      applyProgress(currentProgress, true);
+    }
+
+    // --- Nitinol Thermal State & Animation ---
+    let targetProgress = 0;
+    let currentProgress = 0;
+    let isHeated = false;
+
+    const coolColor = new THREE.Color("#4cc9f0");
+    const warmColor = new THREE.Color("#ff595e");
+
+    function updateMorphVertices(p) {
+      if (!mesh || !memoryPositions || !deformedPositions || !workingPositions) return;
+
+      // Slight snap overshoot near full memory recovery
+      const eased =
+        p < 0.5
+          ? 2 * p * p
+          : 1 - Math.pow(-2 * p + 2, 2) / 2;
+
+      for (let i = 0; i < workingPositions.length; i++) {
+        workingPositions[i] =
+          deformedPositions[i] + (memoryPositions[i] - deformedPositions[i]) * eased;
+      }
+
+      const posAttr = mesh.geometry.attributes.position;
+      posAttr.array.set(workingPositions);
+      posAttr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+    }
+
+    function applyProgress(p, immediate = false) {
+      const clamped = Math.max(0, Math.min(1, p));
+      targetProgress = clamped;
+      if (immediate) {
+        currentProgress = clamped;
+      }
+
+      document.documentElement.style.setProperty("--bloom-progress", clamped.toFixed(3));
+      document.body.classList.toggle("heated", clamped >= 0.5);
+
+      const tempC = Math.round(20 + clamped * 80); // 20°C -> 100°C
+      tempReadout.textContent = `${tempC}°C`;
+      tempSlider.value = Math.round(clamped * 100);
+
+      material.color.lerpColors(coolColor, warmColor, clamped);
+
+      if (clamped >= 0.8) {
+        toggleBtn.textContent = "Cool Down (Deform)";
+        statusText.innerHTML =
+          `Model: <strong>${modelName}</strong> — State: <strong>Austenite (Heated / Memory Shape)</strong> at ${tempC}°C.`;
+      } else if (clamped > 0.15) {
+        toggleBtn.textContent = "Heat to Full Memory";
+        statusText.innerHTML =
+          `Model: <strong>${modelName}</strong> — State: <strong>Transition Zone</strong> at ${tempC}°C (${Math.round(clamped * 100)}%).`;
+      } else {
+        toggleBtn.textContent = "Apply Heat (Memory Bloom)";
+        statusText.innerHTML =
+          `Model: <strong>${modelName}</strong> — State: <strong>Martensite (Cold / Deformed)</strong> at ${tempC}°C.`;
+      }
+
+      if (immediate) {
+        updateMorphVertices(currentProgress);
+      }
+    }
+
+    function setHeated(heated) {
+      isHeated = heated;
+      applyProgress(heated ? 1 : 0);
+    }
+
+    // --- File Loading (.STL) ---
+    function loadStlFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const buffer = event.target.result;
+          const geometry = stlLoader.parse(buffer);
+          normalizeAndLoadGeometry(geometry, file.name);
+        } catch (err) {
+          statusText.innerHTML = `Could not parse <strong>${file.name}</strong>: ${err.message}`;
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    loadStlBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      stlInput.click();
+    });
+
+    stlInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (file) loadStlFile(file);
+      stlInput.value = "";
+    });
+
+    trigger.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      trigger.classList.add("dragover");
+    });
+
+    trigger.addEventListener("dragleave", () => {
+      trigger.classList.remove("dragover");
+    });
+
+    trigger.addEventListener("drop", (e) => {
+      e.preventDefault();
+      trigger.classList.remove("dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        setHeated(false);
+        loadStlFile(file);
+      }
+    });
+
+    deformModeSelect.addEventListener("change", () => {
+      if (memoryPositions) {
+        deformedPositions = computeDeformedPositions(memoryPositions, deformModeSelect.value);
+        updateMorphVertices(currentProgress);
+      }
+    });
+
+    // --- Thermal Controls ---
+    toggleBtn.addEventListener("click", () => setHeated(!isHeated));
+    trigger.addEventListener("click", () => setHeated(!isHeated));
+    trigger.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        setHeated(!isHeated);
+      }
+    });
+
+    trigger.addEventListener("pointerenter", () => setHeated(true));
+    trigger.addEventListener("pointerleave", () => setHeated(false));
+
+    tempSlider.addEventListener("input", (e) => {
+      const p = Number(e.target.value) / 100;
+      isHeated = p >= 0.5;
+      applyProgress(p);
+    });
+
+    // --- Render Loop ---
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      const diff = targetProgress - currentProgress;
+      if (Math.abs(diff) > 0.0005) {
+        currentProgress += diff * Math.min(1, dt * 7.5);
+        updateMorphVertices(currentProgress);
+      }
+
+      if (mesh) {
+        mesh.rotation.y += dt * 0.45;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    // Initialize with default geometry and cold state
+    normalizeAndLoadGeometry(createDefaultGeometry(), "Default Shape");
+    applyProgress(0, true);
+    animate();
+  </script>
+</body>
+</html>
